@@ -4,26 +4,33 @@ on:
   push:
     branches: [main]
     paths:
-      - ".source/part-*.bin"
+      - "itemsadder-source-part-*.bin"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: itemsadder-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Assemble and compile
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout source parts
         uses: actions/checkout@v4
 
-      - name: Reassemble source archive
+      - name: Assemble and validate source archive
         shell: bash
         run: |
-          test -s .source/part-1.bin
-          test -s .source/part-2.bin
-          cat .source/part-1.bin .source/part-2.bin > ItemsAdderSRC.zip
+          set -euo pipefail
+          test -s itemsadder-source-part-1.bin
+          test -s itemsadder-source-part-2.bin
+          cat itemsadder-source-part-1.bin itemsadder-source-part-2.bin > ItemsAdderSRC.zip
+          unzip -tq ItemsAdderSRC.zip
           unzip -oq ItemsAdderSRC.zip -d .
           test -f gradlew
           chmod +x gradlew
@@ -33,28 +40,27 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Build with Gradle
+        run: ./gradlew clean build --no-daemon --stacktrace
 
-      - name: Build plugin
-        run: ./gradlew clean build --no-daemon
-
-      - name: Verify JAR
+      - name: Verify build output
         shell: bash
         run: |
+          set -euo pipefail
           shopt -s nullglob
           jars=(build/libs/*.jar)
           if [ ${#jars[@]} -eq 0 ]; then
-            echo "::error::No JAR produced"
+            echo "::error::Build completed but no JAR was found in build/libs/"
             exit 1
           fi
-          printf 'Built: %s\\n' "${jars[@]}"
+          printf 'Built artifact: %s\n' "${jars[@]}"
 
-      - name: Upload JAR artifact
+      - name: Upload JAR artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ItemsAdder-${{ github.sha }}
+          name: ItemsAdder-JAR-${{ github.sha }}
           path: build/libs/*.jar
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
