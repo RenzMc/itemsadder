@@ -1,0 +1,74 @@
+name: Full ItemsAdder Build Test
+
+on:
+  push:
+    branches: [full-build-test]
+    paths:
+      - "itemsadder-source-part-*.bin"
+      - ".github/workflows/full-build-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat itemsadder-source-part-1.bin itemsadder-source-part-2.bin > ItemsAdderSRC.zip
+          unzip -tq ItemsAdderSRC.zip
+          unzip -oq ItemsAdderSRC.zip -d .
+          chmod +x gradlew
+      - name: Enable full source compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          marker = "            // Simplified build: sources that do not compile against the 1.21.11 server yet."
+          if marker not in s:
+              raise SystemExit("Expected simplified-build exclusion block was not found")
+          start = s.index(marker)
+          end_marker = "\n        }\n    }\n}"
+          end = s.index(end_marker, start)
+          s = s[:start] + s[end:]
+          p.write_text(s)
+          y = Path("src/main/resources/plugin.yml")
+          t = y.read_text()
+          if "main: dev.lone.itemsadder.SimplifiedMain" not in t:
+              raise SystemExit("SimplifiedMain entrypoint not found")
+          y.write_text(t.replace("main: dev.lone.itemsadder.SimplifiedMain", "main: dev.lone.itemsadder.Main", 1))
+          PY
+          rm -f compile-exclusions.txt
+          grep -n "main: dev.lone.itemsadder.Main" src/main/resources/plugin.yml
+          ! grep -q "Simplified build" build.gradle.kts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: Compile full source
+        run: ./gradlew clean build --no-daemon --stacktrace
+      - name: Verify full entrypoint and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          jarfile=$(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-sources.jar' | head -n1)
+          test -n "$jarfile"
+          jar tf "$jarfile" | grep -q '^dev/lone/itemsadder/Main.class$'
+          ! jar tf "$jarfile" | grep -q '^dev/lone/itemsadder/SimplifiedMain.class$'
+          unzip -p "$jarfile" plugin.yml | grep -q 'main: dev.lone.itemsadder.Main'
+          echo "Verified full entrypoint in $jarfile"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ItemsAdder-FULL-TEST-${{ github.sha }}
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 30
